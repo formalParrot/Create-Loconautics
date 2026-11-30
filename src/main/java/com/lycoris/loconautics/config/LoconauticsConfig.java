@@ -1,7 +1,7 @@
 package com.lycoris.loconautics.config;
 
 import com.lycoris.loconautics.LoconauticsConstants;
-import net.neoforged.fml.ModList;
+import com.lycoris.loconautics.compat.Mods;
 import net.neoforged.fml.loading.FMLLoader;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
@@ -59,6 +59,7 @@ public final class LoconauticsConfig {
 
     public static ModConfigSpec.IntValue BOILER_MAX_LENGTH;
     public static ModConfigSpec.IntValue BOILER_MAX_LEVEL;
+    public static ModConfigSpec.IntValue SMOKESTACK_MAX_HEIGHT;
     public static ModConfigSpec.IntValue FIRE_LEVELS_POOR;
     public static ModConfigSpec.IntValue FIRE_LEVELS_NORMAL;
     public static ModConfigSpec.IntValue FIRE_LEVELS_PREMIUM;
@@ -334,6 +335,10 @@ public final class LoconauticsConfig {
                 .comment("Highest level a boiler can reach. The level is the lowest of its size and its fire.")
                 .defineInRange("maxLevel", 12, 1, 64);
 
+        SMOKESTACK_MAX_HEIGHT = BUILDER
+                .comment("Most smokestack blocks in a column before it caps and before smoke stops climbing higher.")
+                .defineInRange("smokestackMaxHeight", 6, 1, 64);
+
         FIRE_LEVELS_POOR = BUILDER
                 .comment("Levels each firebox adds to the fire limit with poor fuel like wood.")
                 .defineInRange("fireLevelsPoor", 2, 1, 16);
@@ -489,7 +494,7 @@ public final class LoconauticsConfig {
         BUILDER.pop();
         BUILDER.pop();
 
-        if (ModList.get().isLoaded("createbigcannons")) {
+        if (Mods.CREATE_BIG_CANNONS.isLoaded()) {
             BUILDER.translation(TRANSLATION_PREFIX + "compat").push("compat");
             BUILDER.push("createbigcannons");
             BUILDER.push("derailment");

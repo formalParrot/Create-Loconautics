@@ -1,0 +1,205 @@
+package com.lycoris.loconautics.content.hatch;
+
+import com.lycoris.loconautics.common.dock.DockPolling;
+import com.lycoris.loconautics.common.dock.IDockable;
+import com.lycoris.loconautics.content.boiler.slant.SlantSide;
+import com.lycoris.loconautics.config.LoconauticsConfig;
+import com.lycoris.loconautics.content.boiler.BoilerWaterSource;
+import com.lycoris.loconautics.content.hose.nozzle.HoseNozzleBlockEntity;
+import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
+import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.sublevel.SubLevel;
+import net.createmod.catnip.animation.LerpedFloat;
+import net.createmod.catnip.animation.LerpedFloat.Chaser;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.fluids.capability.IFluidHandler;
+import net.neoforged.neoforge.fluids.capability.templates.FluidTank;
+import org.joml.Quaterniond;
+
+import java.util.List;
+
+public class NozzleSocketBlockEntity extends SmartBlockEntity implements IDockable, BoilerWaterSource {
+
+    private static final int CLOSE_AFTER_UNDOCK_TICKS = 10;
+
+    private long closeAt = -1;
+
+    private boolean docked;
+
+    @org.jetbrains.annotations.Nullable private HoseNozzleBlockEntity dockedNozzle;
+
+    private final FluidTank tank;
+
+    private final HatchWaterSocket socket;
+
+    public final LerpedFloat lid = LerpedFloat.linear().startWithValue(0);
+
+    public NozzleSocketBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
+        super(type, pos, state);
+        lid.startWithValue(state.getValue(NozzleSocketBlock.OPEN) ? 1 : 0);
+        this.tank = new FluidTank(LoconauticsConfig.INJECTOR_TANK_CAPACITY.get(),
+                stack -> stack.getFluid() == Fluids.WATER) {
+            @Override
+            protected void onContentsChanged() {
+                setChanged();
+            }
+        };
+        this.socket = new HatchWaterSocket(this,
+                () -> getBlockState().getValue(NozzleSocketBlock.FACING),
+                () -> getBlockState().getValue(NozzleSocketBlock.RAISED),
+                this::dockSeatOffset, tank, () -> getBlockState().getValue(SlantSide.SLANT));
+    }
+
+    @Override
+    public void addBehaviours(List<BlockEntityBehaviour> behaviours) {
+    }
+
+    public boolean isOpen() {
+        return getBlockState().getValue(NozzleSocketBlock.OPEN);
+    }
+
+    public boolean isDocked() {
+        return docked;
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        lid.chase(isOpen() ? 1 : 0, 0.2f, Chaser.LINEAR);
+        lid.tickChaser();
+        if (level == null || level.isClientSide) {
+            return;
+        }
+        DockPolling.maybeUndock(docked, dockedNozzle, n -> !n.isRemoved() && n.isDocked(), this::onUndocked);
+        boolean powered = level.hasNeighborSignal(worldPosition);
+        if (powered != getBlockState().getValue(NozzleSocketBlock.POWERED)) {
+            level.setBlock(worldPosition, getBlockState().setValue(NozzleSocketBlock.POWERED, powered),
+                    Block.UPDATE_CLIENTS);
+        }
+        if (powered) {
+            shutOnSignal(level.getGameTime());
+        }
+        if (closeAt >= 0 && level.getGameTime() >= closeAt) {
+            closeAt = -1;
+            if (isOpen()) {
+                NozzleSocketBlock.setOpen(level, worldPosition, getBlockState(), false, null);
+            }
+        }
+        SubLevel hatchSub = Sable.HELPER.getContaining(this);
+        Vec3 anchor = socket.dockAnchorLocal();
+        DockPolling.poll(this, NozzleDockService.all(),
+                nozzle -> !nozzle.isRemoved() && !nozzle.isDocked() && nozzle.canRedock(level.getGameTime()),
+                nozzle -> Sable.HELPER.getContaining(nozzle),
+                HoseNozzleBlockEntity::worldCenter,
+                (nozzle, sub) -> {
+                    nozzle.dock(this, hatchSub, anchor, getDockOrientation());
+                    dockedNozzle = nozzle;
+                    onDocked();
+                });
+    }
+
+
+    private void shutOnSignal(long now) {
+        if (closeAt >= 0) {
+            return;
+        }
+        if (docked && dockedNozzle != null) {
+            dockedNozzle.forceUndock();
+            // the lid waits for the nozzle to clear before it swings shut
+            closeAt = now + CLOSE_AFTER_UNDOCK_TICKS;
+        } else if (isOpen()) {
+            closeAt = now;
+        }
+    }
+
+    @Override
+    public Vec3 getDockPoint() {
+        return socket.getDockPoint();
+    }
+
+    @Override
+    public Quaterniond getDockOrientation() {
+        return socket.getDockOrientation();
+    }
+
+    @Override
+    public double dockRadius() {
+        return 0.5;
+    }
+
+    @Override
+    public double dockSeatOffset() {
+        return 3.0 / 16.0;
+    }
+
+    @Override
+    public boolean canDock() {
+        return isOpen() && !docked && (level == null || !level.hasNeighborSignal(worldPosition));
+    }
+
+    @Override
+    public boolean isDockPresent() {
+        return !isRemoved();
+    }
+
+    @Override
+    public void onDocked() {
+        docked = true;
+        setChanged();
+    }
+
+    @Override
+    public void onUndocked() {
+        docked = false;
+        dockedNozzle = null;
+        setChanged();
+    }
+
+    @Override
+    @org.jetbrains.annotations.Nullable
+    public IFluidHandler getDockedFluidHandler() {
+        return socket.getDockedFluidHandler();
+    }
+
+    @Override
+    public int getWaterAmount() {
+        return socket.getWaterAmount();
+    }
+
+    @Override
+    public int getWaterCapacity() {
+        return socket.getWaterCapacity();
+    }
+
+    @Override
+    public int drawWater(int millibuckets) {
+        return socket.drawWater(millibuckets);
+    }
+
+    @Override
+    public void returnWater(int millibuckets) {
+        socket.returnWater(millibuckets);
+    }
+
+    @Override
+    protected void write(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
+        super.write(tag, registries, clientPacket);
+        tag.putBoolean("Docked", docked);
+        tag.put("Tank", tank.writeToNBT(registries, new CompoundTag()));
+    }
+
+    @Override
+    protected void read(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
+        super.read(tag, registries, clientPacket);
+        docked = tag.getBoolean("Docked");
+        tank.readFromNBT(registries, tag.getCompound("Tank"));
+    }
+}

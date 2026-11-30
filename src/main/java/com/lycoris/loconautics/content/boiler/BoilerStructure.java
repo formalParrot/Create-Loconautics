@@ -15,13 +15,12 @@ public record BoilerStructure(
         @Nullable BlockPos takeoffPos,
         @Nullable BlockPos safetyValvePos,
         List<BlockPos> connectorPositions,
+        List<BlockPos> tankPositions,
         float fireboxHeat,
         float boilerCapacity,
         int waterCapacity
 ) {
     public static final float OPTIMAL_BODY_PER_FIREBOX = 3f;
-
-    public static final int MIN_BODY_BLOCKS = 1;
 
     public static final int MAX_COUNTED_FIREBOXES = 3;
 
@@ -72,7 +71,7 @@ public record BoilerStructure(
     }
 
     public boolean hasWaterInlet() {
-        return injectorPos != null || !connectorPositions.isEmpty();
+        return injectorPos != null || !connectorPositions.isEmpty() || !tankPositions.isEmpty();
     }
 
     public boolean hasTakeoff() {

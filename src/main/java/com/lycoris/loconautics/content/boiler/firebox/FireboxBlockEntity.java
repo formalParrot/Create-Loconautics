@@ -1,7 +1,6 @@
 package com.lycoris.loconautics.content.boiler.firebox;
 
 
-import com.lycoris.loconautics.LoconauticsConstants;
 import com.lycoris.loconautics.common.strand.StrandTemplates;
 import com.lycoris.loconautics.common.signal.SignalSpeed;
 import com.lycoris.loconautics.config.LoconauticsConfig;
@@ -25,12 +24,12 @@ import com.lycoris.loconautics.content.boiler.BoilerState;
 import com.lycoris.loconautics.content.boiler.BoilerStructure;
 import com.lycoris.loconautics.content.boiler.BoilerTags;
 import com.lycoris.loconautics.content.boiler.BoilerWaterSource;
+import com.lycoris.loconautics.content.boiler.slant.SlantSide;
 import com.lycoris.loconautics.content.boiler.barrel.BarrelConnectorBlockEntity;
 import com.lycoris.loconautics.content.boiler.barrel.BoilerBarrelBlockEntity;
 import com.lycoris.loconautics.content.boiler.safetyvalve.SafetyValveBlockEntity;
 import com.lycoris.loconautics.content.boiler.safetyvalve.SmartSafetyValveBlockEntity;
 import com.lycoris.loconautics.content.boiler.steamtakeoff.SteamTakeoffBlockEntity;
-import com.lycoris.loconautics.content.hatch.HullsteelSocketBridge;
 import com.lycoris.loconautics.content.smokestack.SmokestackBlock;
 import com.lycoris.loconautics.content.smokestack.SmokestackBlockEntity;
 import com.lycoris.loconautics.foundation.LoconauticsLang;
@@ -80,6 +79,7 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.fluids.capability.templates.FluidTank;
@@ -138,7 +138,7 @@ public class FireboxBlockEntity extends BlockEntity implements IHaveGoggleInform
                 }
             };
 
-    private final BoilerWaterSource tankSource = new TankSource();
+    private final TankSource tankSource = new TankSource();
 
     private final Map<BlockPos, Integer> trackedBarrels = new HashMap<>();
 
@@ -439,6 +439,7 @@ public class FireboxBlockEntity extends BlockEntity implements IHaveGoggleInform
         boolean burning = consumeFuel();
         boolean watered = drawWater();
         refillTank();
+        tankSource.balance();
 
         tickStateMachine(burning, watered);
         if (tickPressure(burning && watered, watered)) return;
@@ -479,6 +480,7 @@ public class FireboxBlockEntity extends BlockEntity implements IHaveGoggleInform
     @Nullable
     private String computeNextStep() {
         if (structure == null) return missingKey == null ? "add_boiler_body" : missingKey;
+        if (structure.boilerPositions().isEmpty()) return "add_boiler_body";
         if (!structure.hasWaterInlet()) return "add_water_inlet";
         if (!structure.hasTakeoff() && bogeyDemands.isEmpty()) return "add_output";
         if (!structure.hasStack()) return "add_smokestack";
@@ -755,9 +757,7 @@ public class FireboxBlockEntity extends BlockEntity implements IHaveGoggleInform
     @Nullable
     private BoilerWaterSource socket() {
         if (structure == null || structure.injectorPos() == null) return null;
-        BlockEntity be = level.getBlockEntity(structure.injectorPos());
-        if (be instanceof BoilerWaterSource socket) return socket;
-        return be == null ? null : HullsteelSocketBridge.waterSource(be);
+        return level.getBlockEntity(structure.injectorPos()) instanceof BoilerWaterSource socket ? socket : null;
     }
 
     @Nullable
@@ -1117,7 +1117,7 @@ public class FireboxBlockEntity extends BlockEntity implements IHaveGoggleInform
         dispBogeyDemand = bogeyDemand();
         dispFire = lastBurning ? masterFraction() : 0f;
         dispNoStack = structure != null && !structure.hasStack();
-        dispWaterCapacity = structure == null ? 0 : structure.waterCapacity();
+        dispWaterCapacity = injector == null ? 0 : injector.getWaterCapacity();
         dispSizeLevels = structure == null ? 0 : structure.sizeLevels();
         dispFireLevels = structure == null ? 0 : structure.fireLevels(fireGrade());
         dispLevel = structure == null ? 0 : structure.level(fireGrade());
@@ -1195,14 +1195,19 @@ public class FireboxBlockEntity extends BlockEntity implements IHaveGoggleInform
     private void pushSmokestack() {
         BlockPos base = structure == null ? null : structure.stackPos();
         if (base == null) return;
+        BlockState baseState = level.getBlockState(base);
+        Direction lean = baseState.hasProperty(SlantSide.SLANT) ? baseState.getValue(SlantSide.SLANT).lean() : null;
+        List<BlockPos> column = new ArrayList<>();
+        column.add(base);
         BlockPos top = base;
-        while (top.getY() - base.getY() + 1 < SmokestackBlock.MAX_HEIGHT && top.getY() < level.getMaxBuildHeight() - 1
-                && level.getBlockState(top.above()).is(BoilerTags.SMOKESTACK)) {
-            top = top.above();
+        while (column.size() < SmokestackBlock.maxHeight() && top.getY() < level.getMaxBuildHeight() - 1
+                && level.getBlockState(SmokestackBlock.stepUp(top, lean)).is(BoilerTags.SMOKESTACK)) {
+            top = SmokestackBlock.stepUp(top, lean);
+            column.add(top);
         }
         int warm = Math.round(temperatureFraction() * 15f);
         int power = lastBurning ? Math.max(1, warm) : steamPressure > 0f ? warm : 0;
-        for (BlockPos at = base; at.getY() <= top.getY(); at = at.above()) {
+        for (BlockPos at : column) {
             if (level.getBlockEntity(at) instanceof SmokestackBlockEntity stack) {
                 stack.setBoilerDriven(true);
                 stack.setPower(at.equals(top) ? power : 0);
@@ -1424,12 +1429,31 @@ public class FireboxBlockEntity extends BlockEntity implements IHaveGoggleInform
 
     public void dropFuel() {
         if (level == null) return;
-        // extractitem never hands back more than one vanilla stack, and a wide firebox holds several
+        List<ItemStack> merged = new ArrayList<>();
         for (int slot = 0; slot < inventory.getSlots(); slot++) {
             ItemStack held = inventory.getStackInSlot(slot).copy();
             inventory.setStackInSlot(slot, ItemStack.EMPTY);
-            spill(held);
+            if (held.isEmpty()) continue;
+            ItemStack same = merged.stream()
+                    .filter(stack -> ItemStack.isSameItemSameComponents(stack, held))
+                    .findFirst().orElse(null);
+            if (same == null) {
+                merged.add(held);
+            } else {
+                same.grow(held.getCount());
+            }
         }
+        for (ItemStack stack : merged) {
+            while (!stack.isEmpty()) {
+                spill(stack.split(stack.getMaxStackSize()));
+            }
+        }
+    }
+
+    public void dropOneFuel() {
+        int slot = firstFuelSlot();
+        if (level == null || slot < 0) return;
+        spill(inventory.extractItem(slot, 1, false));
     }
 
     public void parkWaterInBarrels() {
@@ -1713,19 +1737,89 @@ public class FireboxBlockEntity extends BlockEntity implements IHaveGoggleInform
 
         @Override
         public int getWaterAmount() {
-            return waterTank.getFluidAmount();
+            int amount = waterTank.getFluidAmount();
+            for (IFluidHandler tank : linkedTanks()) amount += waterIn(tank);
+            return amount;
         }
 
         @Override
         public int getWaterCapacity() {
-            return waterTank.getCapacity();
+            int capacity = waterTank.getCapacity();
+            for (IFluidHandler tank : linkedTanks()) capacity += waterRoom(tank);
+            return capacity;
         }
 
         @Override
         public int drawWater(int millibuckets) {
             if (millibuckets <= 0) return 0;
-            return waterTank.drain(millibuckets,
-                    IFluidHandler.FluidAction.EXECUTE).getAmount();
+            int drawn = waterTank.drain(millibuckets, IFluidHandler.FluidAction.EXECUTE).getAmount();
+            for (IFluidHandler tank : linkedTanks()) {
+                if (drawn >= millibuckets) break;
+                drawn += tank.drain(new FluidStack(Fluids.WATER, millibuckets - drawn),
+                        IFluidHandler.FluidAction.EXECUTE).getAmount();
+            }
+            return drawn;
+        }
+
+        void balance() {
+            List<IFluidHandler> tanks = linkedTanks();
+            if (tanks.isEmpty()) return;
+            long total = getWaterAmount();
+            long capacity = getWaterCapacity();
+            if (capacity <= 0) return;
+
+            int pool = waterTank.getFluidAmount();
+            int[] targets = new int[tanks.size()];
+            for (int i = 0; i < tanks.size(); i++) {
+                IFluidHandler tank = tanks.get(i);
+                targets[i] = (int) (total * waterRoom(tank) / capacity);
+                int excess = waterIn(tank) - targets[i];
+                if (excess > 0) {
+                    pool += tank.drain(new FluidStack(Fluids.WATER, excess), IFluidHandler.FluidAction.EXECUTE)
+                            .getAmount();
+                }
+            }
+            for (int i = 0; i < tanks.size() && pool > 0; i++) {
+                IFluidHandler tank = tanks.get(i);
+                int missing = Math.min(pool, targets[i] - waterIn(tank));
+                if (missing > 0) {
+                    pool -= tank.fill(new FluidStack(Fluids.WATER, missing), IFluidHandler.FluidAction.EXECUTE);
+                }
+            }
+            int kept = Math.min(pool, waterTank.getCapacity());
+            waterTank.setFluid(kept > 0 ? new FluidStack(Fluids.WATER, kept) : FluidStack.EMPTY);
+            for (int i = 0; i < tanks.size() && pool > kept; i++) {
+                pool -= tanks.get(i).fill(new FluidStack(Fluids.WATER, pool - kept),
+                        IFluidHandler.FluidAction.EXECUTE);
+            }
+        }
+
+        private static int waterIn(IFluidHandler tank) {
+            int amount = 0;
+            for (int i = 0; i < tank.getTanks(); i++) {
+                FluidStack fluid = tank.getFluidInTank(i);
+                if (fluid.getFluid() == Fluids.WATER) amount += fluid.getAmount();
+            }
+            return amount;
+        }
+
+        private static int waterRoom(IFluidHandler tank) {
+            int room = 0;
+            for (int i = 0; i < tank.getTanks(); i++) {
+                FluidStack fluid = tank.getFluidInTank(i);
+                if (fluid.isEmpty() || fluid.getFluid() == Fluids.WATER) room += tank.getTankCapacity(i);
+            }
+            return room;
+        }
+
+        private List<IFluidHandler> linkedTanks() {
+            if (structure == null || structure.tankPositions().isEmpty()) return List.of();
+            List<IFluidHandler> tanks = new ArrayList<>();
+            for (BlockPos pos : structure.tankPositions()) {
+                IFluidHandler tank = level.getCapability(Capabilities.FluidHandler.BLOCK, pos, null);
+                if (tank != null) tanks.add(tank);
+            }
+            return tanks;
         }
 
         @Override

@@ -1,5 +1,47 @@
 # Loconautics Changelog
 
+## Ver 0.1.5BETA
+
+### Bug Fixes
+- Firebox ends keep their back wall and glow when a boiler joins them.
+- Swivel bearings on a physics build disassemble again instead of leaving their part loose.
+- Curved track no longer renders twice after you build more track nearby.
+- Smoke and steam no longer get stuck in the air after unfreezing the game tick.
+- Panel switches, levers and buttons can link to a nozzle socket.
+- A wrench rotates hose connectors and empty rope connectors instead of breaking them.
+- Panel parts copied with a schematic drive the copy instead of the original.
+- Steel cables and hoses survive schematic prints, the schematicannon charges one item each.
+- A turntable printed together with its plate turns the new plate, not the old one.
+- Taking a schedule back no longer leaves the train braked.
+- Resuming a schedule from CC leaves for the next stop.
+- Heavy trains start braking earlier for red signals.
+- A schedule ending on a waypoint brakes the train to a stop.
+- Throttle cards keep their percent on trains that were far away.
+- Fold hints stay hidden while you hold an item, like normal tooltips.
+
+### Added
+- Small engines take fuel through the nozzle face, the same as the bottom.
+- Colored blocks share one slot in the creative tab, right click it to see every color.
+- Nozzle sockets come in all 16 colors, craft one with a dye to recolor it.
+- Dashboards hold two items like an item frame, sneak right click takes one out.
+- Fluid tanks touching a boiler or firebox join its water supply and only take water.
+- Bolted Casing can encase glass fluid pipes too.
+- Bolted Casing encases shafts, cogwheels and fluid pipes in 17 colors.
+- New creative tab Loco's Building Blocks with Deco and Blocks sections.
+- Right click a Bolted Casing with a shaft, cogwheel or pipe to encase it in place.
+
+### Changed
+- Trains pop through nether portals whole as soon as they touch one.
+- Portal twins are experimental now, turn them on in the experimental config.
+- A powered nozzle socket lets go of its nozzle and keeps the lid shut.
+
+### Removed
+- Hullsteel sockets no longer feed water to fireboxes or link to hose nozzles.
+
+### Ponder
+#### Bolted Casing
+- Added scenes for encasing shafts and fluid pipes with Bolted Casing.
+
 ## Ver 0.1.4BETA
 
 ### Bug Fixes
@@ -71,7 +113,24 @@
 - Hose Nozzles turn freely again, the hose no longer fights the nozzle it is hooked to.
 - A bogey placed on a physics body turns it into a train right away, untested.
 - A train made from a placed bogey no longer jerks around on its first rerail, untested.
+- Cars with long wheel plates no longer flip over right after they rerail.
 - Derailed Railways cars only rerail onto track their bogeys can run on, untested.
+- Bogeys no longer bounce when a car drops onto the track.
+- Loose bogeys follow their wheel plate smoothly instead of skipping some ticks.
+- Hose and steel cable length configs apply to winch ropes.
+- Rail seams no longer cause a small lag spike every second.
+- Rollers on Sable trains break blocks in tunnel mode without a paving block.
+- Analog controller speed limit moves one bar segment per scroll, like Create.
+- Deployers lay track along the car on a turned train.
+- Breaking a train block through a portal needs the right tool and drops its items at you.
+- Coupled cars no longer shove each other apart while crossing a portal, untested.
+- Trains wait at a portal until the far side has loaded, untested.
+- Trackless cars coupled into a train cross portals with it, untested.
+- Bogeys still behind a portal keep turning after the train crosses, untested.
+- Boiler barrel ends no longer cut into the shell.
+- Holding Space while standing still approaches the station again.
+- Boiler bogeys with no wheels show plain side plates where the axle boxes were open.
+- Boiler bogeys put their pistons on the side you place them from.
 
 ### Added
 - Boilers show a level in the goggles, set by their size and fire.
@@ -114,6 +173,12 @@
 - Holding something shows which key rotates it, like Create's hints.
 - Datapacks can add engine fuels, with RPM and burn time per fluid.
 - Sneak placing a Firebox raises it, and parts on it rise too.
+- Wheel wobble and plate size are set per bogey in a datapack, bigger bogeys wobble less.
+- Smokestack column height is a server config, default 6 blocks.
+- Panel gauges can read industrial tank contents and fill.
+- The wrench cuts or rejoins seams between boiler bodies and fireboxes.
+- Smokestacks, safety valves and hatches sit on the slanted boiler sides.
+- Fireboxes come in the five boiler body styles, in every dye and metal color.
 
 ### Changed
 - Steam takeoff power follows the boiler level, 16384 SU per level.
@@ -153,7 +218,15 @@
 - Bound panel parts glint and name their block, shift right click unbinds them.
 - Rope and Physics Staff lift limits are configs again, the staff one can be 0.
 - A slow car stops at a track end like a Create train instead of running off.
+- The lever hold bar is wider and takes the part colors.
+- Shovel right click takes one fuel, sneaking takes it all in full stacks.
+- A Firebox works without a Boiler Body, bodies only make it bigger.
+- The Hose Winch has a new model, its fluid input moved to match.
+- Hose Winch free reel is analog, a weaker redstone signal makes it stiffer.
+
+### Removed
 - Firebox explosion on impact, along with its crash config options.
+- The old plain firebox is gone, placed ones vanish from existing worlds.
 
 ### Ponder
 #### Instrument Panel

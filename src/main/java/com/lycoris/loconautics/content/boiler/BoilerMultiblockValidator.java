@@ -4,17 +4,23 @@ import com.lycoris.loconautics.config.LoconauticsConfig;
 import com.lycoris.loconautics.content.boiler.barrel.BarrelPipeConnector;
 import com.lycoris.loconautics.content.boiler.firebox.FireboxGroups;
 import com.lycoris.loconautics.content.boiler.safetyvalve.SafetyValveBlock;
+import com.lycoris.loconautics.content.boiler.slant.SlantPlacement;
+import com.lycoris.loconautics.content.boiler.slant.SlantSide;
 import com.lycoris.loconautics.content.boiler.steamtakeoff.SteamTakeoffBlock;
 import com.lycoris.loconautics.content.hose.link.HoseConnectorBlock;
+import com.lycoris.loconautics.content.industrial.IndustrialTankBlockEntity;
+import com.simibubi.create.content.fluids.tank.FluidTankBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Queue;
 import java.util.Set;
@@ -60,6 +66,7 @@ public final class BoilerMultiblockValidator {
             for (Direction dir : Direction.values()) {
                 claim(attached, level.getBlockState(firebox.relative(dir)), firebox.relative(dir), dir);
             }
+            claimSlanted(level, firebox, attached);
         }
         float boilerCapacity = sharingFireboxes * BoilerStructure.FIREBOX_BODY_SHARE;
         int waterCapacity = Math.round(sharingFireboxes * BoilerStructure.FIREBOX_BODY_SHARE
@@ -78,6 +85,7 @@ public final class BoilerMultiblockValidator {
                 waterCapacity += BoilerContributions.waterCapacityOf(currentState);
             }
             bodies.add(current);
+            claimSlanted(level, current, attached);
 
             for (Direction dir : Direction.values()) {
                 BlockPos neighbor = current.relative(dir);
@@ -95,7 +103,6 @@ public final class BoilerMultiblockValidator {
         if (!frontier.isEmpty() || spanAlong(bodies, bodyAxis) > LoconauticsConfig.BOILER_MAX_LENGTH.get()) {
             return new Scan(null, "too_large");
         }
-        if (bodies.size() < BoilerStructure.MIN_BODY_BLOCKS) return new Scan(null, "add_boiler_body");
 
         return new Scan(new BoilerStructure(
                 controllerPos,
@@ -106,6 +113,7 @@ public final class BoilerMultiblockValidator {
                 attached[TAKEOFF],
                 attached[VALVE],
                 scanConnectors(level, bodies),
+                scanTanks(level, fireboxes, bodies),
                 fireboxHeat,
                 boilerCapacity,
                 waterCapacity
@@ -130,6 +138,20 @@ public final class BoilerMultiblockValidator {
         }
     }
 
+    private static void claimSlanted(Level level, BlockPos host, BlockPos[] attached) {
+        Direction.Axis length = SlantPlacement.hostAxis(level.getBlockState(host));
+        if (length == null) return;
+        Direction.Axis across = length == Direction.Axis.X ? Direction.Axis.Z : Direction.Axis.X;
+        for (Direction lean : new Direction[]{Direction.get(Direction.AxisDirection.POSITIVE, across),
+                Direction.get(Direction.AxisDirection.NEGATIVE, across)}) {
+            BlockPos at = host.relative(lean).above();
+            BlockState state = level.getBlockState(at);
+            if (state.hasProperty(SlantSide.SLANT) && state.getValue(SlantSide.SLANT) == SlantSide.of(lean)) {
+                claim(attached, state, at, Direction.UP);
+            }
+        }
+    }
+
     private static void seedBody(Level level, BlockPos pos, Direction.Axis reach, boolean flush,
                                  Set<BlockPos> bodySet, Queue<BlockPos> frontier) {
         BlockState state = level.getBlockState(pos);
@@ -150,6 +172,24 @@ public final class BoilerMultiblockValidator {
             max = Math.max(max, at);
         }
         return max - min + 1;
+    }
+
+    private static List<BlockPos> scanTanks(Level level, Set<BlockPos> fireboxes, List<BlockPos> bodies) {
+        Set<BlockPos> found = new LinkedHashSet<>();
+        for (BlockPos part : fireboxes) addTanksAround(level, part, found);
+        for (BlockPos part : bodies) addTanksAround(level, part, found);
+        return List.copyOf(found);
+    }
+
+    private static void addTanksAround(Level level, BlockPos part, Set<BlockPos> found) {
+        for (Direction dir : Direction.values()) {
+            BlockEntity be = level.getBlockEntity(part.relative(dir));
+            if (be instanceof FluidTankBlockEntity tank) {
+                found.add(tank.getController());
+            } else if (be instanceof IndustrialTankBlockEntity tank) {
+                found.add(tank.getControllerPos());
+            }
+        }
     }
 
     private static List<BlockPos> scanConnectors(Level level, List<BlockPos> bodies) {

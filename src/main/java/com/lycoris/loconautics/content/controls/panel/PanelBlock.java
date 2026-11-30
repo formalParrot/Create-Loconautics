@@ -1,6 +1,9 @@
 package com.lycoris.loconautics.content.controls.panel;
 
+import com.simibubi.create.api.schematic.requirement.SpecialBlockItemRequirement;
 import com.simibubi.create.content.equipment.wrench.IWrenchable;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement;
+import com.simibubi.create.foundation.block.IBE;
 import dev.ryanhcode.sable.api.block.BlockSubLevelAssemblyListener;
 import net.createmod.catnip.math.AngleHelper;
 import net.createmod.catnip.math.VecHelper;
@@ -21,6 +24,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.FaceAttachedHorizontalDirectionalBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.SimpleWaterloggedBlock;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.material.Fluids;
@@ -42,7 +46,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 
 public abstract class PanelBlock extends FaceAttachedHorizontalDirectionalBlock
-        implements IWrenchable, PanelHost, BlockSubLevelAssemblyListener, SimpleWaterloggedBlock {
+        implements IWrenchable, PanelHost, BlockSubLevelAssemblyListener, SpecialBlockItemRequirement, SimpleWaterloggedBlock {
 
     public static final BooleanProperty WATERLOGGED = BlockStateProperties.WATERLOGGED;
 
@@ -147,6 +151,12 @@ public abstract class PanelBlock extends FaceAttachedHorizontalDirectionalBlock
     }
 
     @Override
+    public ItemRequirement getRequiredItems(BlockState state, @Nullable BlockEntity blockEntity) {
+        if (blockEntity instanceof PanelBlockEntity panel && panel.partCount() > 0) return ItemRequirement.NONE;
+        return new ItemRequirement(ItemRequirement.ItemUseType.CONSUME, asItem());
+    }
+
+    @Override
     protected void createBlockStateDefinition(Builder<Block, BlockState> builder) {
         super.createBlockStateDefinition(builder.add(FACE, FACING));
         builder.add(WATERLOGGED);
@@ -240,7 +250,7 @@ public abstract class PanelBlock extends FaceAttachedHorizontalDirectionalBlock
             PanelBlockEntity panel = panelAt(level, pos);
             if (panel != null) panel.releaseParts();
         }
-        super.onRemove(state, level, pos, newState, movedByPiston);
+        IBE.onRemove(state, level, pos, newState);
     }
 
     @Override

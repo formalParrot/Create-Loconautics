@@ -59,8 +59,8 @@ public record LeverPart(int power, @Nullable BlockPos link, int body, int knobCo
     }
 
     @Override
-    public PanelPart relocated(Level level, BlockPos shift, boolean copied) {
-        return new LeverPart(power, PanelPart.follow(level, link, shift, copied), body, knobColor, style, options);
+    public PanelPart relocated(Level level, BlockPos shift) {
+        return new LeverPart(power, PanelPart.followMoved(level, link, shift), body, knobColor, style, options);
     }
 
     @Override
@@ -102,7 +102,7 @@ public record LeverPart(int power, @Nullable BlockPos link, int body, int knobCo
     public void clientUse(PanelBlockEntity panel, PanelSlot slot, Player player) {
         if (panel.getLevel() == null || !player.isLocalPlayer()) return;
         LeverHoldInteraction.grab(panel.getLevel(), player, panel.getBlockPos(), slot, power,
-                panel.isInverted(slot));
+                panel.isInverted(slot), body, knobColor);
     }
 
     @Override

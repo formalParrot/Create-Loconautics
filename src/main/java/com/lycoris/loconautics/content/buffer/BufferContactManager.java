@@ -11,7 +11,6 @@ import org.joml.Vector3d;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class BufferContactManager {
@@ -19,13 +18,17 @@ public final class BufferContactManager {
     private BufferContactManager() {
     }
 
-    private static final long ENGAGED_MILLIS = 500L;
+    private static final long ENGAGED_TICKS = 10L;
 
     private static final Map<SubLevelContacts.Pair, Long> ENGAGED = new ConcurrentHashMap<>();
 
-    public static boolean engaged(UUID a, UUID b) {
-        Long seen = ENGAGED.get(SubLevelContacts.Pair.of(a, b));
-        return seen != null && System.currentTimeMillis() - seen < ENGAGED_MILLIS;
+    public static boolean engaged(ServerSubLevel a, ServerSubLevel b) {
+        Long seen = ENGAGED.get(SubLevelContacts.Pair.of(a.getUniqueId(), b.getUniqueId()));
+        return seen != null && a.getLevel().getGameTime() - seen < ENGAGED_TICKS;
+    }
+
+    public static void clear() {
+        ENGAGED.clear();
     }
 
     public static void watch(ServerSubLevelContainer container) {
@@ -51,6 +54,8 @@ public final class BufferContactManager {
             if ((ticks++ % BufferTuning.SCAN_INTERVAL) != 0) {
                 return;
             }
+            long now = container.getLevel().getGameTime();
+            ENGAGED.values().removeIf(seen -> now - seen >= ENGAGED_TICKS);
             for (Head head : heads) {
                 pair(head, heads);
             }
@@ -92,7 +97,7 @@ public final class BufferContactManager {
             }
             own.be().setContact(nearest.sub().getUniqueId(), nearest.be().getBlockPos());
             ENGAGED.put(SubLevelContacts.Pair.of(own.sub().getUniqueId(), nearest.sub().getUniqueId()),
-                    System.currentTimeMillis());
+                    own.sub().getLevel().getGameTime());
         }
     }
 }

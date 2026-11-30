@@ -9,6 +9,7 @@ import com.lycoris.loconautics.content.schedule.destination.CoupleInstruction;
 import com.lycoris.loconautics.content.schedule.destination.DestinationInstruction;
 import com.lycoris.loconautics.content.schedule.destination.WaypointInstruction;
 import com.lycoris.loconautics.content.schedule.destination.ScheduleInstruction;
+import com.lycoris.loconautics.content.schedule.debug.ScheduleTrace;
 import com.lycoris.loconautics.content.trainmail.PostalState;
 import com.lycoris.loconautics.content.trainmail.PostalEntry;
 import com.lycoris.loconautics.content.trainmail.PostalPlan;
@@ -121,7 +122,7 @@ public final class SableScheduleRuntime implements PostalState {
 
     private SableTrain train;
     private AnalogControllerBlockEntity controller;
-    private int powerLimit = -1;
+    private float throttle = -1.0f;
     private SchedulePath path;
     private boolean parked;
     private int terminalSense;
@@ -210,7 +211,7 @@ public final class SableScheduleRuntime implements PostalState {
             SableScheduleRuntime runtime = forConsist(train);
             if (runtime != null && runtime.state == State.IN_TRANSIT) {
                 runtime.quietReplan = true;
-                runtime.state = State.PRE_TRANSIT;
+                runtime.enter(State.PRE_TRANSIT, "forget");
             }
         }
 
@@ -230,7 +231,10 @@ public final class SableScheduleRuntime implements PostalState {
     }
 
     public static void clear(UUID trainId) {
-        RUNTIMES.remove(trainId);
+        SableScheduleRuntime removed = RUNTIMES.remove(trainId);
+        if (removed != null && removed.train != null) {
+            removed.release();
+        }
         ConsistNose.forget(SableTrainRegistry.get(trainId));
     }
 
@@ -460,7 +464,7 @@ public final class SableScheduleRuntime implements PostalState {
         lastRemaining = RouteDistance.UNKNOWN;
         quietReplan = true;
         needsReplan = true;
-        state = State.PRE_TRANSIT;
+        enter(State.PRE_TRANSIT, "turnAround");
         startCooldown();
     }
 
@@ -531,7 +535,7 @@ public final class SableScheduleRuntime implements PostalState {
         }
         runtime.paused = false;
         runtime.departedFrom = null;
-        runtime.state = State.PRE_TRANSIT;
+        runtime.enter(State.PRE_TRANSIT, "resume");
         return true;
     }
 
@@ -716,12 +720,16 @@ public final class SableScheduleRuntime implements PostalState {
         return schedule.entries.get(currentEntry).instruction;
     }
 
-    public void setPowerLimit(int power) {
-        powerLimit = power;
+    public void setThrottle(float fraction) {
+        throttle = fraction;
     }
 
-    public int maxPower() {
-        return controller == null ? maxNotches : controller.getMaxPower();
+    private int throttleNotches(int max) {
+        if (throttle < 0.0f) {
+            return max;
+        }
+        int notches = Math.round(throttle * max);
+        return throttle > 0.0f ? Math.max(1, notches) : notches;
     }
 
     private int currentPower() {
@@ -758,7 +766,7 @@ public final class SableScheduleRuntime implements PostalState {
         tag.putString("Phase", state.name());
         tag.putBoolean("Running", !paused);
         tag.putBoolean("Completed", completed);
-        tag.putInt("Limit", powerLimit);
+        tag.putFloat("Throttle", throttle);
         tag.putInt("LeverSign", leverKnown ? leverSign : 0);
         if (departedFrom != null) {
             tag.putUUID("DepartedFrom", departedFrom);
@@ -791,7 +799,7 @@ public final class SableScheduleRuntime implements PostalState {
         state = phaseOf(tag.getString("Phase"));
         paused = tag.contains("Running") && !tag.getBoolean("Running");
         completed = tag.getBoolean("Completed");
-        powerLimit = tag.contains("Limit") ? tag.getInt("Limit") : -1;
+        throttle = tag.contains("Throttle") ? tag.getFloat("Throttle") : -1.0f;
         int savedLever = tag.getInt("LeverSign");
         if (savedLever != 0) {
             leverSign = savedLever;
@@ -807,7 +815,7 @@ public final class SableScheduleRuntime implements PostalState {
         }
         // create keeps a train in transit across a reload, so the replan must not announce a new departure
         if (state == State.IN_TRANSIT || state == State.TURNTABLE) {
-            state = State.PRE_TRANSIT;
+            enter(State.PRE_TRANSIT, "restoreProgress");
             quietReplan = true;
         }
         if (state == State.POST_TRANSIT) {
@@ -979,6 +987,7 @@ public final class SableScheduleRuntime implements PostalState {
             chime = null;
         }
         if (paused || completed || schedule == null || schedule.entries.isEmpty()) {
+            exit(paused ? "paused" : completed ? "completed" : "no schedule");
             if (controller != null && controller.isScheduleControlled()) {
                 controller.clearScheduleControl();
             }
@@ -990,6 +999,7 @@ public final class SableScheduleRuntime implements PostalState {
             maxNotches = controller.getMaxPower();
         }
         if (playerAtControls(train)) {
+            exit("player at controls");
             paused = true;
             if (controller != null) {
                 controller.clearScheduleControl();
@@ -1002,10 +1012,11 @@ public final class SableScheduleRuntime implements PostalState {
             return;
         }
         if (train.isDerailed() || train.isPhysics()) {
+            exit(train.isDerailed() ? "derailed" : "physics");
             command(controller, 0);
             if (state == State.IN_TRANSIT) {
                 quietReplan = true;
-                state = State.PRE_TRANSIT;
+                enter(State.PRE_TRANSIT, "tickSelf");
             }
             return;
         }
@@ -1013,16 +1024,19 @@ public final class SableScheduleRuntime implements PostalState {
         if (!train.isGhost()) {
             ScheduleReadiness.Result ready = ScheduleReadiness.check(subLevelOf(train), controller, train.id());
             if (!ready.ok() && NO_DRIVER.equals(ready.reasonKey()) && handOff()) {
+                exit("hand off");
                 return;
             }
             int grace = ready.ok() ? 0 : graceTicks(ready.reasonKey());
             transientTicks = grace > 0 && ready.reasonKey().equals(transientReason) ? transientTicks + 1 : 0;
             transientReason = grace > 0 ? ready.reasonKey() : null;
             if (!ready.ok() && (grace == 0 || transientTicks >= grace)) {
+                exit("hold " + ready.reasonKey());
                 hold(controller, ready.reasonKey());
                 return;
             }
             if (grace > 0) {
+                exit("grace " + ready.reasonKey());
                 train.setTargetSpeed(0.0);
                 return;
             }
@@ -1033,6 +1047,7 @@ public final class SableScheduleRuntime implements PostalState {
             TrainStatusChat.successfulNavigation(train);
         }
         if (cooldown > 0) {
+            exit("cooldown");
             cooldown--;
             if (!released && controller != null && !creeping) {
                 controller.setScheduleTargetPower(0);
@@ -1040,6 +1055,7 @@ public final class SableScheduleRuntime implements PostalState {
             return;
         }
 
+        exit("run");
         switch (state) {
             case PRE_TRANSIT -> tickPreTransit(controller);
             case IN_TRANSIT -> tickInTransit(controller);
@@ -1121,6 +1137,7 @@ public final class SableScheduleRuntime implements PostalState {
         train.setScheduleHold(true);
         needsReplan = true;
         if (!reason.equals(heldReason)) {
+            traceEvent("hold " + reason);
             heldReason = reason;
             LoconauticsConstants.LOGGER.info("[schedule] {} holding, {}", shortId(train.id()), reason);
             TrainStatusChat.cannotContinue(train,
@@ -1164,7 +1181,13 @@ public final class SableScheduleRuntime implements PostalState {
         ConsistNose.pinCab(train);
         path = instruction.start(this, train.level());
         if (path != null && noseAgainstLanding(instruction)) {
+            traceEvent("instr refused, nose against landing");
             path = null;
+        }
+        if (ScheduleTrace.recording()) {
+            traceEvent("instr " + instruction.getId() + " start " + (path == null ? "no path" : "path station="
+                    + (path.station() == null ? "none" : path.station().name)) + " cooldown=" + cooldown
+                    + " waitingHere=" + waitingHere + " quiet=" + quiet);
         }
         needsReplan = false;
         // a waiting step keeps its hold, letting go for one tick brakes the whole consist
@@ -1207,7 +1230,7 @@ public final class SableScheduleRuntime implements PostalState {
         lastJunction = null;
         orientNose();
         startHopLeg();
-        state = State.IN_TRANSIT;
+        enter(State.IN_TRANSIT, "tickPreTransit");
         if (!quiet) {
             chimeArmed = false;
             announcer.departing(instruction);
@@ -1297,13 +1320,13 @@ public final class SableScheduleRuntime implements PostalState {
 
     private void tickInTransit(AnalogControllerBlockEntity controller) {
         if (path == null || needsReplan) {
-            state = State.PRE_TRANSIT;
+            enter(State.PRE_TRANSIT, "tickInTransit");
             return;
         }
         if (postalStopGone()) {
             quietReplan = true;
             needsReplan = true;
-            state = State.PRE_TRANSIT;
+            enter(State.PRE_TRANSIT, "tickInTransit");
             return;
         }
         if (berthCoupled()) {
@@ -1317,7 +1340,7 @@ public final class SableScheduleRuntime implements PostalState {
         TrackGraphLocation loc = path.target();
 
         RailCarriage rail = leadRail();
-        // a plate leg targets the edge the parked train is already standing on, driving off it is the one thing it must not do
+        // a route that loops back onto the start edge targets the edge the parked train stands on, driving off it is the one thing it must not do
         if (!leftStartEdge) {
             if (path.hop() == null && onTargetEdge(loc)) {
                 drive(controller);
@@ -1370,10 +1393,6 @@ public final class SableScheduleRuntime implements PostalState {
 
         driveUnderCurveCap(controller);
         reportNextJunction(rail);
-
-        if (remaining <= ARRIVE_RADIUS && path.hop() == null) {
-            arrive(controller, false);
-        }
     }
 
     // the knuckles met on the way in, so the nose now sits at the far end of the joined consist
@@ -1409,9 +1428,9 @@ public final class SableScheduleRuntime implements PostalState {
             traceCycle("waypoint wrap");
             next = 0;
         }
-        currentEntry = next;
+        jumpTo(next, "passWaypoint");
         quietReplan = true;
-        state = State.PRE_TRANSIT;
+        enter(State.PRE_TRANSIT, "passWaypoint");
         sync();
     }
 
@@ -1420,7 +1439,7 @@ public final class SableScheduleRuntime implements PostalState {
         train.setTargetSpeed(0.0);
         command(controller, 0);
         quietReplan = true;
-        state = State.PRE_TRANSIT;
+        enter(State.PRE_TRANSIT, "lostMeasure");
         if (++lostMeasures >= MAX_LOST_MEASURES) {
             lostMeasures = 0;
             startCooldown();
@@ -1461,7 +1480,7 @@ public final class SableScheduleRuntime implements PostalState {
         }
         quietReplan = true;
         needsReplan = true;
-        state = State.PRE_TRANSIT;
+        enter(State.PRE_TRANSIT, "recheckRoute");
         return true;
     }
 
@@ -1557,7 +1576,7 @@ public final class SableScheduleRuntime implements PostalState {
             train.setTargetSpeed(direction * ghostCruiseSpeed());
             return;
         }
-        int magnitude = powerLimit < 0 ? controller.getMaxPower() : powerLimit;
+        int magnitude = throttleNotches(controller.getMaxPower());
         if (maneuver) {
             magnitude = Math.max(1, (int) (magnitude * maneuverScale()));
         }
@@ -1570,9 +1589,9 @@ public final class SableScheduleRuntime implements PostalState {
             top = TrainPropulsion.bearingAxleCapBpt();
         }
         if (maxNotches <= 0) {
-            return top * maneuverScale();
+            return top * (throttle < 0.0f ? 1.0 : throttle) * maneuverScale();
         }
-        int magnitude = powerLimit < 0 ? maxNotches : powerLimit;
+        int magnitude = throttleNotches(maxNotches);
         int notches = maneuver ? Math.max(1, (int) (magnitude * maneuverScale())) : magnitude;
         return top * notches / maxNotches;
     }
@@ -1643,7 +1662,7 @@ public final class SableScheduleRuntime implements PostalState {
                     + conditionText());
             parked = false;
             train.setScheduleHold(false);
-            state = State.IN_TRANSIT;
+            enter(State.IN_TRANSIT, "tickPostTransit");
             return;
         }
 
@@ -1697,6 +1716,44 @@ public final class SableScheduleRuntime implements PostalState {
                 + " stoppedAt=" + (train.stoppedAt() == null ? "none" : train.stoppedAt().name)
                 + " stationState=" + train.stationState() + " scheduleHold=" + train.scheduleHold()
                 + " speed=" + String.format(java.util.Locale.ROOT, "%.3f", train.speed()) + " " + conditionText();
+    }
+
+    public String debugState() {
+        return stateText();
+    }
+
+    private void traceEvent(String line) {
+        if (ScheduleTrace.recording()) {
+            ScheduleTrace.event(train.id(), line + " state=" + state + " entry=" + currentEntry + " ghost=" + train.isGhost());
+        }
+    }
+
+    private void exit(String reason) {
+        if (ScheduleTrace.recording()) {
+            ScheduleTrace.step(train.id(), "exit " + reason + " " + state,
+                    "exit " + reason + " " + state + " entry=" + currentEntry + " ghost=" + train.isGhost());
+        }
+    }
+
+    public void enter(State next, String why) {
+        if (ScheduleTrace.recording() && state != next) {
+            ScheduleTrace.event(train.id(), "state " + state + " to " + next + " " + why + " entry=" + currentEntry);
+        }
+        state = next;
+    }
+
+    public void advance(String why) {
+        if (ScheduleTrace.recording()) {
+            ScheduleTrace.event(train.id(), "entry " + currentEntry + " to " + (currentEntry + 1) + " " + why);
+        }
+        currentEntry++;
+    }
+
+    public void jumpTo(int entry, String why) {
+        if (ScheduleTrace.recording()) {
+            ScheduleTrace.event(train.id(), "entry " + currentEntry + " to " + entry + " " + why);
+        }
+        currentEntry = entry;
     }
 
     private String conditionText() {
@@ -1753,7 +1810,7 @@ public final class SableScheduleRuntime implements PostalState {
         clearRoute();
         parked = false;
         turntableAligning = false;
-        state = State.TURNTABLE;
+        enter(State.TURNTABLE, "landed");
         sync();
     }
 
@@ -1865,10 +1922,11 @@ public final class SableScheduleRuntime implements PostalState {
         lastRemaining = RouteDistance.UNKNOWN;
         quietReplan = true;
         needsReplan = true;
-        state = State.PRE_TRANSIT;
+        enter(State.PRE_TRANSIT, "resumeAfterTurn");
     }
 
     private void arrive(AnalogControllerBlockEntity controller, boolean stopped) {
+        traceEvent("arrive stopped=" + stopped + " station=" + stationName());
         if (reversalStop()) {
             turnAround(controller);
             return;
@@ -1883,7 +1941,7 @@ public final class SableScheduleRuntime implements PostalState {
         clearRoute();
         parked = stopped;
         departedFrom = null;
-        state = State.POST_TRANSIT;
+        enter(State.POST_TRANSIT, "arrive");
         if (path != null && path.station() != null) {
             train.setCurrentStation(path.station());
             // the schedule lands the train itself, so trainstations never runs its own latch,
@@ -1895,7 +1953,7 @@ public final class SableScheduleRuntime implements PostalState {
         }
         if (postalRepeat) {
             postalRepeat = false;
-            state = State.PRE_TRANSIT;
+            enter(State.PRE_TRANSIT, "arrive");
             startCooldown();
             sync();
             return;
@@ -1915,17 +1973,18 @@ public final class SableScheduleRuntime implements PostalState {
             return;
         }
         if (!schedule.cyclic) {
-            currentEntry = schedule.entries.size() - 1;
+            jumpTo(schedule.entries.size() - 1, "wrapOrFinish");
             finish(controller);
             return;
         }
         traceCycle("wrapOrFinish");
-        currentEntry = 0;
-        state = State.PRE_TRANSIT;
+        jumpTo(0, "wrapOrFinish");
+        enter(State.PRE_TRANSIT, "wrapOrFinish");
         sync();
     }
 
     private void depart(AnalogControllerBlockEntity controller) {
+        traceEvent("depart");
         GlobalStation leaving = path != null && path.station() != null ? path.station() : train.atStation();
         departedFrom = leaving == null ? null : leaving.id;
         train.setScheduleHold(false);
@@ -1943,8 +2002,8 @@ public final class SableScheduleRuntime implements PostalState {
             traceCycle("depart wrap");
             next = 0;
         }
-        currentEntry = next;
-        state = State.PRE_TRANSIT;
+        jumpTo(next, "depart");
+        enter(State.PRE_TRANSIT, "depart");
         sync();
     }
 
@@ -1967,7 +2026,6 @@ public final class SableScheduleRuntime implements PostalState {
     private void finish(AnalogControllerBlockEntity controller) {
         paused = true;
         completed = true;
-        train.setSpeed(0.0);
         train.setTargetSpeed(0.0);
         train.setScheduleHold(true);
         clearRoute();
@@ -1976,13 +2034,13 @@ public final class SableScheduleRuntime implements PostalState {
             controller.clearScheduleControl();
         }
         announcer.complete();
-        currentEntry = 0;
+        jumpTo(0, "finish");
         sync();
     }
 
     private boolean brakeForRed(AnalogControllerBlockEntity controller, double gap) {
         double v = Math.abs(train.speed());
-        double brakingDist = (v * v) / (2.0 * StationLanding.DECELERATION);
+        double brakingDist = (v * v) / (2.0 * StationLanding.decelerationFor(train));
         double engageAt = Math.max(BRAKE_MIN_RANGE, 1.2 * brakingDist);
         if (gap > engageAt) {
             return false;

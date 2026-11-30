@@ -15,6 +15,7 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
@@ -82,16 +83,14 @@ public class HoseConnectorBlock extends Block implements IBE<HoseConnectorBlockE
 
     @Override
     public InteractionResult onWrenched(BlockState state, UseOnContext context) {
-        if (!(context.getLevel() instanceof ServerLevel level)) {
-            return InteractionResult.SUCCESS;
+        if (context.getLevel() instanceof ServerLevel level) {
+            BlockPos pos = context.getClickedPos();
+            ServerPlayer player = context.getPlayer() instanceof ServerPlayer sp ? sp : null;
+            if (level.getBlockEntity(pos) != null && HoseLinks.detachNewest(level, level.getBlockEntity(pos), player)) {
+                return InteractionResult.SUCCESS;
+            }
         }
-        BlockPos pos = context.getClickedPos();
-        ServerPlayer player = context.getPlayer() instanceof ServerPlayer sp ? sp : null;
-        if (level.getBlockEntity(pos) != null && HoseLinks.detachNewest(level, level.getBlockEntity(pos), player)) {
-            return InteractionResult.SUCCESS;
-        }
-        level.destroyBlock(pos, player == null || !player.isCreative());
-        return InteractionResult.SUCCESS;
+        return IWrenchable.super.onWrenched(state, context);
     }
 
     @Override
@@ -103,6 +102,11 @@ public class HoseConnectorBlock extends Block implements IBE<HoseConnectorBlockE
     @Override
     public Class<HoseConnectorBlockEntity> getBlockEntityClass() {
         return HoseConnectorBlockEntity.class;
+    }
+
+    @Override
+    protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
+        IBE.onRemove(state, level, pos, newState);
     }
 
     @Override

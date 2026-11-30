@@ -1,0 +1,10 @@
+{
+  "replace": false,
+  "values": [
+    "#loconautics:creative_fold/boiler_bodies/ribbed",
+    "#loconautics:creative_fold/boiler_bodies/paneled",
+    "#loconautics:creative_fold/boiler_bodies/plated",
+    "#loconautics:creative_fold/boiler_bodies/framed",
+    "#loconautics:creative_fold/boiler_bodies/slatted"
+  ]
+}

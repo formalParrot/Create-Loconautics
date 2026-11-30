@@ -1,0 +1,32 @@
+{
+  "tab": "loconautics:main",
+  "tags": [
+    "loconautics:creative_fold/analog_controllers",
+    "loconautics:creative_fold/dashboards",
+    "loconautics:creative_fold/buffers",
+    "loconautics:creative_fold/nozzle_sockets",
+    "loconautics:creative_fold/conductors_hats",
+    "loconautics:creative_fold/conductors_goggles",
+    {
+      "tag": "loconautics:creative_fold/fireboxes",
+      "subs": [
+        "loconautics:creative_fold/fireboxes/ribbed",
+        "loconautics:creative_fold/fireboxes/paneled",
+        "loconautics:creative_fold/fireboxes/plated",
+        "loconautics:creative_fold/fireboxes/framed",
+        "loconautics:creative_fold/fireboxes/slatted"
+      ]
+    },
+    {
+      "tag": "loconautics:creative_fold/boiler_bodies",
+      "subs": [
+        "loconautics:creative_fold/boiler_bodies/ribbed",
+        "loconautics:creative_fold/boiler_bodies/paneled",
+        "loconautics:creative_fold/boiler_bodies/plated",
+        "loconautics:creative_fold/boiler_bodies/framed",
+        "loconautics:creative_fold/boiler_bodies/slatted"
+      ]
+    },
+    "loconautics:creative_fold/small_combustion_engines"
+  ]
+}

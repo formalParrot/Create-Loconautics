@@ -87,6 +87,17 @@ public final class TrainTeleporter {
 
     public static Result teleportToRail(SableTrain train, ServerLevel destLevel, TrackGraphLocation loc,
                                         Vec3 upNormal, Vec3 look, @Nullable Vec3 facing, Consumer<String> trace) {
+        return teleportToRail(train, destLevel, loc, upNormal, look, facing, null, trace);
+    }
+
+    public static Result teleportThroughPortal(SableTrain train, ServerLevel destLevel, TrackGraphLocation loc,
+                                               Vec3 upNormal, Vec3 look, PortalFrame frame, Consumer<String> trace) {
+        return teleportToRail(train, destLevel, loc, upNormal, look, null, frame, trace);
+    }
+
+    private static Result teleportToRail(SableTrain train, ServerLevel destLevel, TrackGraphLocation loc,
+                                         Vec3 upNormal, Vec3 look, @Nullable Vec3 facing, @Nullable PortalFrame turn,
+                                         Consumer<String> trace) {
         List<SableTrain> cars = chain(train);
         String refusal = refuse(cars);
         if (refusal != null) {
@@ -107,6 +118,10 @@ public final class TrainTeleporter {
                 return new Result("car " + shortId(car) + " has no live body", 0, cars);
             }
             Vec3 carFacing = facing != null ? facing : (car.speed() < 0.0 ? look.reverse() : look);
+            if (turn != null) {
+                Vec3 turned = turn.dirToFar(SableTrainSpawner.currentFacing(sub, car.car()));
+                carFacing = new Vec3(turned.x, 0.0, turned.z).normalize();
+            }
             SableTrainSpawner.SeatPose seat =
                     SableTrainSpawner.seatPoseAt(car.level(), car, spots.get(i), upNormal, carFacing, false);
             if (seat == null || seat.origin() == null) {
@@ -119,24 +134,24 @@ public final class TrainTeleporter {
     }
 
     @Nullable
-    public static String handOverRefusal(SableTrain train) {
-        return refuse(chain(train));
+    public static String handOverRefusal(List<SableTrain> cars) {
+        return refuse(cars);
     }
 
-    public static Result handOver(SableTrain train, PortalFrame frame, Consumer<String> trace) {
-        List<SableTrain> cars = chain(train);
+    public static Result handOver(List<SableTrain> cars, PortalFrame frame, Consumer<String> trace) {
+        SableTrain lead = cars.get(0);
         String refusal = refuse(cars);
         if (refusal != null) {
             return new Result(refusal, 0, cars);
         }
-        ServerLevel destLevel = train.level().getServer().getLevel(frame.farDim());
+        ServerLevel destLevel = lead.level().getServer().getLevel(frame.farDim());
         if (destLevel == null) {
             return new Result("no level loaded for " + frame.farDim().location(), 0, cars);
         }
         List<Landing> plan = new ArrayList<>();
         for (SableTrain car : cars) {
             ServerSubLevel sub = SubLevelData.resolve(car.level(), car.car().subLevelId());
-            if (sub == null || car.level() != train.level()) {
+            if (sub == null || car.level() != lead.level()) {
                 return new Result("car " + shortId(car) + " has no live body on this side", 0, cars);
             }
             plan.add(new Landing(car, sub, frame.toFar(sub.logicalPose().position()),
@@ -279,7 +294,7 @@ public final class TrainTeleporter {
 
         ServerLevel sourceLevel = plan.get(0).sub().getLevel();
         TeleportStrands.Carry strands = TeleportStrands.capture(sourceLevel, moving);
-        LoconauticsConstants.LOGGER.info("[issue281] {} cars={} strands carried={} cut={} from {} to {}", mode, plan.size(),
+        LoconauticsConstants.TRACE.info("[issue281] {} cars={} strands carried={} cut={} from {} to {}", mode, plan.size(),
                 strands.carried(), strands.cut(), sourceLevel.dimension().location(), destLevel.dimension().location());
         Map<UUID, TeleportStrands.Shift> shifts = new HashMap<>();
         Map<UUID, ServerLevel> where = new HashMap<>();
@@ -322,14 +337,14 @@ public final class TrainTeleporter {
             land(train, body, moving, shifts.get(landing.sub().getUniqueId()), homes.get(i).drivers(),
                     mode == Mode.HANDOVER ? CartEvent.HANDED_OVER : CartEvent.TELEPORTED, trace);
             moved++;
-            LoconauticsConstants.LOGGER.info("[issue281] car={} landed {}/{} derailed={} speed={}", shortId(train), moved,
+            LoconauticsConstants.TRACE.info("[issue281] car={} landed {}/{} derailed={} speed={}", shortId(train), moved,
                     plan.size(), train.isDerailed(), train.speed());
             trace.accept("car " + shortId(train) + " landed at " + format(landing.origin()));
         }
         followPartnerPlots(plan, destLevel, shifts);
         holdCoupledContacts(plan, destLevel);
         TeleportStrands.restore(strands, where, sourceLevel, shifts);
-        LoconauticsConstants.LOGGER.info("[issue281] all {} cars landed, strands restored", moved);
+        LoconauticsConstants.TRACE.info("[issue281] all {} cars landed, strands restored", moved);
         if (strands.carried() > 0 || strands.cut() > 0) {
             trace.accept(strands.carried() + " strands respawned, " + strands.cut() + " cut loose");
         }

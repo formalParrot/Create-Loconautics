@@ -1,12 +1,19 @@
 package com.lycoris.loconautics.content.controls.panel;
 
 import com.lycoris.loconautics.LoconauticsConstants;
+import com.lycoris.loconautics.client.ClientAccess;
+import com.lycoris.loconautics.content.controls.panellever.LeverHoldInteraction;
 import com.lycoris.loconautics.foundation.LabelText;
 import com.lycoris.loconautics.foundation.LoconauticsLang;
+import com.simibubi.create.api.contraption.transformable.TransformableBlockEntity;
 import com.simibubi.create.api.equipment.goggles.IHaveGoggleInformation;
 import com.simibubi.create.api.schematic.nbt.PartialSafeNBT;
+import com.simibubi.create.content.contraptions.StructureTransform;
+import com.simibubi.create.content.schematics.requirement.ItemRequirement;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext;
 import net.createmod.catnip.animation.LerpedFloat;
 import net.minecraft.Util;
 import net.minecraft.ChatFormatting;
@@ -15,23 +22,23 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.EnumMap;
 import java.util.EnumSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-public class PanelBlockEntity extends SmartBlockEntity implements IHaveGoggleInformation, PartialSafeNBT {
+public class PanelBlockEntity extends SmartBlockEntity implements IHaveGoggleInformation, PartialSafeNBT, TransformableBlockEntity {
 
     private static final String PARTS_TAG = "Gauges";
 
@@ -46,6 +53,10 @@ public class PanelBlockEntity extends SmartBlockEntity implements IHaveGoggleInf
     private static final String GLASS_TAG = "GlassOpen";
 
     private static final List<String> PICK_TAGS = List.of(PARTS_TAG, LINKS_TAG, LABELS_TAG, INVERTED_TAG, GLASS_TAG);
+
+    private static final List<String> TARGET_KEYS = List.of("Link", "Firebox", "SafetyValve");
+
+    private static final String OFFSET_SUFFIX = "Offset";
 
     private static final double BULB_CHASE_SPEED = 0.7;
 
@@ -92,31 +103,8 @@ public class PanelBlockEntity extends SmartBlockEntity implements IHaveGoggleInf
         for (PanelSlot slot : PanelSlot.values()) {
             PanelPart part = parts.get(slot);
             if (part == null) continue;
-            PanelPart moved = part.relocated(level, shift, false);
+            PanelPart moved = part.relocated(level, shift);
             if (!moved.equals(part)) replacePart(slot, moved);
-        }
-    }
-
-    private void followCopiedParts() {
-        schematicTicks++;
-        if (schematicTicks % COPY_RETRY_TICKS != 0) return;
-        Iterator<Map.Entry<PanelSlot, PanelPart>> it = pendingCopies.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<PanelSlot, PanelPart> entry = it.next();
-            PanelPart now = parts.get(entry.getKey());
-            PanelPart original = entry.getValue();
-            if (now == null || !now.equals(original)) {
-                it.remove();
-                continue;
-            }
-            PanelPart moved = original.relocated(level, schematicShift, true);
-            if (moved.equals(original)) continue;
-            replacePart(entry.getKey(), moved);
-            it.remove();
-        }
-        if (pendingCopies.isEmpty() || schematicTicks > COPY_WINDOW_TICKS) {
-            pendingCopies.clear();
-            schematicShift = null;
         }
     }
 
@@ -125,7 +113,6 @@ public class PanelBlockEntity extends SmartBlockEntity implements IHaveGoggleInf
         super.tick();
         boolean server = level != null && !level.isClientSide;
         if (server && assemblyShift != null) relocateParts();
-        if (server && schematicShift != null) followCopiedParts();
         for (PanelSlot slot : PanelSlot.values()) {
             PanelPart part = parts.get(slot);
             if (part == null) continue;
@@ -308,18 +295,6 @@ public class PanelBlockEntity extends SmartBlockEntity implements IHaveGoggleInf
 
     @Nullable private BlockPos assemblyShift;
 
-    private static final String ORIGIN_TAG = "SchematicOrigin";
-
-    private static final int COPY_RETRY_TICKS = 10;
-
-    private static final int COPY_WINDOW_TICKS = 1200;
-
-    @Nullable private BlockPos schematicShift;
-
-    private final Map<PanelSlot, PanelPart> pendingCopies = new EnumMap<>(PanelSlot.class);
-
-    private int schematicTicks;
-
     private boolean centered;
 
     public boolean isCentered() {
@@ -406,8 +381,8 @@ public class PanelBlockEntity extends SmartBlockEntity implements IHaveGoggleInf
     @Override
     public boolean addToGoggleTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
         if (parts.isEmpty()) return false;
-        if (com.lycoris.loconautics.client.ClientAccess.hasScreen()) return false;
-        if (com.lycoris.loconautics.content.controls.panellever.LeverHoldInteraction.gripped()) return false;
+        if (ClientAccess.hasScreen()) return false;
+        if (LeverHoldInteraction.gripped()) return false;
 
         PanelSlot looked = lookedAtSlot();
         PanelPart lookedPart = looked == null ? null : parts.get(looked);
@@ -434,10 +409,7 @@ public class PanelBlockEntity extends SmartBlockEntity implements IHaveGoggleInf
 
     @Nullable
     private PanelSlot lookedAtSlot() {
-        if (!(com.lycoris.loconautics.client.ClientAccess.hitResult()
-                instanceof net.minecraft.world.phys.BlockHitResult hit)) {
-            return null;
-        }
+        if (!(ClientAccess.hitResult() instanceof BlockHitResult hit)) return null;
         if (!hit.getBlockPos().equals(worldPosition)) return null;
         if (!(getBlockState().getBlock() instanceof PanelHost host)) return null;
         return host.slotFor(this, worldPosition, getBlockState(), hit.getLocation());
@@ -451,6 +423,7 @@ public class PanelBlockEntity extends SmartBlockEntity implements IHaveGoggleInf
             CompoundTag entry = new CompoundTag();
             entry.putString(TYPE_KEY, part.type().getSerializedName());
             part.write(entry);
+            writeTargetsRelative(entry);
             slots.put(slot.getSerializedName(), entry);
         });
         tag.put(PARTS_TAG, slots);
@@ -471,10 +444,57 @@ public class PanelBlockEntity extends SmartBlockEntity implements IHaveGoggleInf
         tag.putBoolean("Centered", centered);
     }
 
+    private void writeTargetsRelative(CompoundTag entry) {
+        SubLevelSchematicSerializationContext context = SubLevelSchematicSerializationContext.getCurrentContext();
+        boolean saving = context != null && context.getType() == SubLevelSchematicSerializationContext.Type.SAVE && level != null;
+        for (String key : TARGET_KEYS) {
+            if (!entry.contains(key)) continue;
+            BlockPos target = BlockPos.of(entry.getLong(key));
+            entry.remove(key);
+            if (saving && Sable.HELPER.getContaining(level, target) != Sable.HELPER.getContaining(level, worldPosition)) continue;
+            BlockPos offset = target.subtract(worldPosition);
+            entry.putIntArray(key + OFFSET_SUFFIX, new int[] {offset.getX(), offset.getY(), offset.getZ()});
+        }
+    }
+
+    private CompoundTag readTargetsRelative(CompoundTag entry) {
+        CompoundTag copy = entry.copy();
+        for (String key : TARGET_KEYS) {
+            int[] offset = copy.getIntArray(key + OFFSET_SUFFIX);
+            copy.remove(key + OFFSET_SUFFIX);
+            if (offset.length == 3) copy.putLong(key, worldPosition.offset(offset[0], offset[1], offset[2]).asLong());
+        }
+        return copy;
+    }
+
+    @Override
+    public void transform(BlockEntity blockEntity, StructureTransform transform) {
+        for (PanelSlot slot : PanelSlot.values()) {
+            PanelPart part = parts.get(slot);
+            if (part == null) continue;
+            CompoundTag entry = new CompoundTag();
+            part.write(entry);
+            for (String key : TARGET_KEYS) {
+                if (!entry.contains(key)) continue;
+                BlockPos offset = BlockPos.of(entry.getLong(key)).subtract(worldPosition);
+                entry.putLong(key, worldPosition.offset(transform.applyWithoutOffset(offset)).asLong());
+            }
+            PanelPart turned = part.type().read(entry);
+            if (turned != null) parts.put(slot, turned);
+        }
+        notifyUpdate();
+    }
+
+    @Override
+    public ItemRequirement getRequiredItems(BlockState state) {
+        if (parts.isEmpty()) return ItemRequirement.NONE;
+        return new ItemRequirement(ItemRequirement.ItemUseType.CONSUME,
+                parts.values().stream().map(part -> new ItemStack(part.asStack().getItem())).toList());
+    }
+
     @Override
     public void writeSafe(CompoundTag tag, HolderLookup.Provider registries) {
         write(tag, registries, false);
-        tag.putLong(ORIGIN_TAG, worldPosition.asLong());
     }
 
     @Override
@@ -485,6 +505,10 @@ public class PanelBlockEntity extends SmartBlockEntity implements IHaveGoggleInf
         for (String key : PICK_TAGS) {
             if (picked == null) tag.remove(key);
             else tag.getCompound(key).getAllKeys().removeIf(slot -> !slot.equals(picked.getSerializedName()));
+        }
+        if (picked != null && tag.getCompound(PARTS_TAG).contains(picked.getSerializedName())) {
+            CompoundTag slots = tag.getCompound(PARTS_TAG);
+            slots.put(picked.getSerializedName(), readTargetsRelative(slots.getCompound(picked.getSerializedName())));
         }
         tag.remove("Centered");
         // the creative slot packet makes the server resave the block entity from the pos in the tag, without a pos it keeps ours
@@ -537,7 +561,7 @@ public class PanelBlockEntity extends SmartBlockEntity implements IHaveGoggleInf
         for (PanelSlot slot : PanelSlot.values()) {
             String key = slot.getSerializedName();
             if (!slots.contains(key)) continue;
-            CompoundTag entry = slots.getCompound(key);
+            CompoundTag entry = readTargetsRelative(slots.getCompound(key));
             PanelPartType partType = PanelPartType.byName(entry.getString(TYPE_KEY));
             if (partType == null) continue;
             PanelPart part = partType.read(entry);
@@ -565,17 +589,6 @@ public class PanelBlockEntity extends SmartBlockEntity implements IHaveGoggleInf
             if (label != null) labels.put(slot, label);
         }
 
-        pendingCopies.clear();
-        schematicShift = null;
-        schematicTicks = 0;
-        if (!clientPacket && tag.contains(ORIGIN_TAG)) {
-            BlockPos shift = worldPosition.subtract(BlockPos.of(tag.getLong(ORIGIN_TAG)));
-            if (!shift.equals(BlockPos.ZERO)) {
-                schematicShift = shift;
-                pendingCopies.putAll(parts);
-            }
-        }
-
         dropAllTransmitters();
         CompoundTag links = tag.getCompound(LINKS_TAG);
         for (PanelSlot slot : PanelSlot.values()) {
@@ -591,13 +604,7 @@ public class PanelBlockEntity extends SmartBlockEntity implements IHaveGoggleInf
             }
         }
 
-        // panelcopy temporary, remove once schematic placement is confirmed
-        LoconauticsConstants.LOGGER.info("[panelcopy] read pos={} clientPacket={} level={} clientSide={} parts={} state={}",
-                worldPosition, clientPacket, level != null, level != null && level.isClientSide, parts.keySet(), getBlockState());
         // a schematic print loads the tag into a live block entity, so the client never hears about the parts
         if (!clientPacket && level != null && !level.isClientSide) notifyUpdate();
-        if (!clientPacket && level != null && !level.isClientSide && parts.isEmpty()) {
-            LoconauticsConstants.LOGGER.info("[panelcopy] empty server read keys={}", tag.getAllKeys(), new Throwable());
-        }
     }
 }
